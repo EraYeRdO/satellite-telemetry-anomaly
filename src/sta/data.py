@@ -8,6 +8,8 @@ Layout expected under ``data_dir``::
       test/<chan_id>.npy
 
 Label indices in ``labeled_anomalies.csv`` refer to the **test** split only.
+The CSV lists channel P-2 twice with overlapping events; ``load_labels``
+merges duplicate channels into one row.
 """
 
 from __future__ import annotations
@@ -28,7 +30,7 @@ def load_labels(path: Path) -> pd.DataFrame:
     events = raw["anomaly_sequences"].map(
         lambda s: [(int(a), int(b)) for a, b in ast.literal_eval(s)]
     )
-    return pd.DataFrame(
+    df = pd.DataFrame(
         {
             "chan_id": raw["chan_id"],
             "spacecraft": raw["spacecraft"],
@@ -36,6 +38,26 @@ def load_labels(path: Path) -> pd.DataFrame:
             "num_values": raw["num_values"],
         }
     )
+    return (
+        df.groupby("chan_id", sort=False)
+        .agg(
+            spacecraft=("spacecraft", "first"),
+            events=("events", lambda col: _merge_events([e for ev in col for e in ev])),
+            num_values=("num_values", "first"),
+        )
+        .reset_index()
+    )
+
+
+def _merge_events(events: list[tuple[int, int]]) -> list[tuple[int, int]]:
+    """Sort events and merge any that overlap or touch."""
+    merged: list[tuple[int, int]] = []
+    for s, e in sorted(events):
+        if merged and s <= merged[-1][1] + 1:
+            merged[-1] = (merged[-1][0], max(merged[-1][1], e))
+        else:
+            merged.append((s, e))
+    return merged
 
 
 def load_channel(chan_id: str, split: Split, data_dir: Path) -> np.ndarray:
