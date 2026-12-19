@@ -13,7 +13,7 @@ def smooth_errors(e: np.ndarray, span: int = 105) -> np.ndarray:
     model could not score) become 0.
     """
     s = pd.Series(np.abs(np.asarray(e, dtype=float))).ewm(span=span, ignore_na=True).mean()
-    return s.fillna(0.0).to_numpy()
+    return s.fillna(0.0).to_numpy(copy=True)
 
 
 def _n_sequences(mask: np.ndarray) -> int:
