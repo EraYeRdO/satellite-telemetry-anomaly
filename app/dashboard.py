@@ -78,7 +78,13 @@ with st.sidebar:
     steps_per_frame = st.slider("Speed (steps per refresh)", 1, 100, 20)
     show_labels = st.toggle("Show NASA anomaly labels", value=False, help="Evaluation mode: outline the ground-truth events.")
     c1, c2 = st.columns(2)
-    start = c1.button("Start" if not st.session_state.get("running") else "Pause", width="stretch")
+    # on_click runs before the rerun, so the label always matches the state and one click is enough
+    c1.button(
+        "Pause" if st.session_state.get("running") else "Start",
+        key="start_pause",
+        on_click=lambda: st.session_state.update(running=not st.session_state.get("running", False)),
+        width="stretch",
+    )
     reset = c2.button("Reset", width="stretch")
     jump = st.button("Skip ahead 500 steps", width="stretch")
 
@@ -86,8 +92,6 @@ if "replayer" not in st.session_state or reset or st.session_state.get("channels
     st.session_state.replayer = new_replayer(chosen)
     st.session_state.channels = chosen
     st.session_state.running = False
-if start:
-    st.session_state.running = not st.session_state.get("running", False)
 
 rp: Replayer = st.session_state.replayer
 for chan, why in rp.skipped.items():
@@ -180,12 +184,12 @@ with right:
                 "Severity": f"{severity_band(a.severity)[0]} {a.severity:.1f}x",
                 "Channel": a.chan_id,
                 "Start": a.start,
-                "End": "open" if a.is_open else a.end,
+                "End": "open" if a.is_open else str(a.end),
                 "Length": (rp.t - 1 if a.is_open else a.end) - a.start + 1,
             }
             for a in alarms
         ]
-        st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch", height=min(38 * (len(rows) + 1), 320))
+        st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch", height=min(35 * (len(rows) + 1) + 3, 320))
 
         pick = st.selectbox(
             "Look at an alarm",
