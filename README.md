@@ -1,15 +1,75 @@
 # Satellite Telemetry Anomaly Analysis
 
-Real-time anomaly detection for satellite telemetry. Recorded telemetry from NASA SMAP/MSL is replayed as a live stream, scored by an Isolation Forest baseline and an LSTM forecaster, and shown on an operator dashboard that says which channel is anomalous, how severe it is, and why it was flagged. Results are validated on the ESA Anomaly Detection Benchmark (ESA-ADB) with event-wise, operator-focused metrics.
+Real-time anomaly detection for spacecraft telemetry, built around what a satellite operator needs: few false alarms, the right channel, and a clear reason for every alarm.
 
-## Quick start (Windows)
+Recorded telemetry from NASA's SMAP and MSL missions is replayed as a live stream. A per-channel LSTM forecaster predicts each next value; when telemetry moves away from what the model expected, a dynamic threshold raises an alarm with a severity score. An operator dashboard shows the stream, the alarms and why each one fired.
+
+![Operator dashboard](docs/img/dashboard.png)
+
+## Results
+
+Event-wise scoring on all 81 SMAP/MSL channels (an anomaly counts once however long it is; no point-adjust). False alarms are per 10,000 time steps.
+
+| Spacecraft | Detector | Precision | Recall | F1 | False alarms | per 10k steps |
+| --- | --- | --- | --- | --- | --- | --- |
+| SMAP | Isolation Forest | 0.15 | 0.60 | 0.24 | 1357 | 31.1 |
+| SMAP | **LSTM** | **0.76** | 0.49 | **0.59** | **19** | **0.44** |
+| MSL | Isolation Forest | 0.35 | 0.58 | 0.44 | 206 | 27.9 |
+| MSL | **LSTM** | **0.44** | 0.33 | 0.38 | **18** | **2.44** |
+
+The LSTM cuts false alarms by 10-70x, which is what makes alarms trustworthy for an operator. The cost is lower recall, most visibly on MSL, and later detection on SMAP. Full tables: [`results/`](results/).
+
+On channel P-1 our LSTM reproduces NASA's original Telemanom model closely (test RMSE 0.228 vs 0.217).
+
+## How it works
+
+1. **Data:** NASA SMAP/MSL ([Hundman et al., 2018](https://arxiv.org/abs/1802.04431)). The labels file lists channel P-2 twice; duplicates are merged, giving 81 channels and 104 labelled events.
+2. **Baseline:** Isolation Forest on rolling mean, spread and slope.
+3. **LSTM forecaster:** reads the last 250 steps (telemetry plus command flags) and predicts the next 10 values.
+4. **Errors and threshold:** smoothed prediction errors, a non-parametric dynamic threshold, run iteratively so one large anomaly does not hide a smaller one, then pruning of borderline alarms.
+5. **Streaming:** the same model scores the stream step by step using only the past; the threshold is re-searched every 100 steps on the last 2,100.
+6. **Dashboard:** live plots, alarms sorted by severity (peak error / threshold), and an expected-vs-observed view for each alarm.
+
+## Run it (Windows)
 
 ```powershell
-py -3.11 -m venv .venv
+git clone https://github.com/EraYeRdO/satellite-telemetry-anomaly
+cd satellite-telemetry-anomaly
+python -m venv .venv
 .venv\Scripts\activate
 pip install -r requirements.txt
 pip install -e .
 pytest
 ```
 
-Status: work in progress.
+Download the data (needs a free Kaggle account and API key in `%USERPROFILE%\.kaggle\kaggle.json`):
+
+```powershell
+kaggle datasets download -d patrickfleith/nasa-anomaly-detection-dataset-smap-msl -p data --unzip
+```
+
+The expected layout is `data\train\*.npy`, `data\test\*.npy` and `data\labeled_anomalies.csv`.
+
+Then:
+
+```powershell
+python scripts\run_baseline.py      # about 30 seconds
+python scripts\run_lstm.py          # 1-3 hours on a laptop CPU, resumable
+python scripts\compare.py
+streamlit run app\dashboard.py
+```
+
+## Project layout
+
+| Path | What it holds |
+| --- | --- |
+| `src/sta/` | Data loading, metrics, features, detectors, streaming |
+| `scripts/` | Batch runs and comparison |
+| `app/dashboard.py` | Operator dashboard |
+| `notebooks/` | Data exploration and a single-channel LSTM walkthrough |
+| `docs/plans/` | Week-by-week implementation plans |
+| `results/` | Committed result tables |
+
+## Status
+
+Work in progress. Next: validation on the [ESA Anomaly Detection Benchmark](https://arxiv.org/abs/2406.17826) and a write-up as an arXiv preprint.
