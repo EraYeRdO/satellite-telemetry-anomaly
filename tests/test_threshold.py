@@ -48,3 +48,39 @@ def test_all_zero_errors():
     from sta.threshold import find_threshold
 
     assert np.isfinite(find_threshold(np.zeros(100)))
+
+
+def _errors_with_bumps(bumps):
+    e = np.full(1000, 0.1)
+    e[100] = 0.5  # largest normal (non-anomalous) error
+    for (s, end), height in bumps:
+        e[s : end + 1] = height
+    return e
+
+
+def test_prune_drops_borderline_keeps_clear():
+    from sta.threshold import prune
+
+    e = _errors_with_bumps([((300, 310), 1.0), ((600, 610), 0.53)])
+    kept = prune([(300, 310), (600, 610)], e, eps=0.52, p=0.13)
+    assert kept == [(300, 310)]
+
+
+def test_prune_keeps_all_clear_events():
+    from sta.threshold import prune
+
+    e = _errors_with_bumps([((300, 310), 2.0), ((600, 610), 1.0)])
+    assert prune([(300, 310), (600, 610)], e, eps=0.6) == [(300, 310), (600, 610)]
+
+
+def test_prune_empty():
+    from sta.threshold import prune
+
+    assert prune([], np.zeros(10), eps=1.0) == []
+
+
+def test_severity_is_ratio_to_threshold():
+    from sta.threshold import severity
+
+    e = _errors_with_bumps([((300, 310), 1.0)])
+    assert severity([(300, 310)], e, eps=0.5) == [pytest.approx(2.0)]

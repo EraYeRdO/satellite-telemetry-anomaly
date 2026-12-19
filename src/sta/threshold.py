@@ -54,3 +54,33 @@ def find_threshold(
         if score > best_score:
             best_score, best_eps = score, eps
     return best_eps
+
+
+def prune(
+    events: list[tuple[int, int]], e_s: np.ndarray, eps: float, p: float = 0.13
+) -> list[tuple[int, int]]:
+    """Drop alarms that barely stand out from the largest normal error (Telemanom).
+
+    Sort each event's peak error, plus the largest non-anomalous error, from high
+    to low. Walking down the list, a drop of at least ``p`` (13%) between two
+    neighbours marks a real gap; events below the last such gap are removed.
+    """
+    if not events:
+        return []
+    e_s = np.asarray(e_s, dtype=float)
+    peaks = np.array([e_s[s : e + 1].max() for s, e in events])
+    normal = e_s[e_s < eps]
+    values = np.append(np.sort(peaks)[::-1], normal.max() if normal.size else 0.0)
+
+    keep_n = 0
+    for i in range(len(values) - 1):
+        if values[i] > 0 and (values[i] - values[i + 1]) / values[i] >= p:
+            keep_n = i + 1
+    keep_peaks = set(np.sort(peaks)[::-1][:keep_n].tolist())
+    return [ev for ev, pk in zip(events, peaks) if pk in keep_peaks]
+
+
+def severity(events: list[tuple[int, int]], e_s: np.ndarray, eps: float) -> list[float]:
+    """Peak smoothed error of each event divided by the threshold (1.0 = just over)."""
+    e_s = np.asarray(e_s, dtype=float)
+    return [float(e_s[s : e + 1].max() / eps) for s, e in events]
