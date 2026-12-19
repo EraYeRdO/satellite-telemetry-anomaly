@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+from collections import deque
+from dataclasses import dataclass
 from pathlib import Path
 
+import numpy as np
 import torch
 
 from sta.lstm import LSTMForecaster
@@ -23,3 +26,51 @@ def load_detector(
     model.eval()
     det.model_ = model
     return det
+
+
+
+@dataclass
+class StepResult:
+    """What the scorer knows about one new time step."""
+
+    t: int
+    value: float  # observed telemetry (column 0)
+    y_hat: float  # predicted telemetry (nan before a full window)
+    error: float  # |value - y_hat| (nan before a full window)
+    e_s: float  # smoothed error, 0 before a full window
+
+
+class OnlineScorer:
+    """Score one channel step by step, using only the past.
+
+    Gives the same smoothed errors as ``LSTMDetector.score`` on the full series:
+    the prediction for step t comes from the ``l_s`` steps before it, and the
+    EWMA is pandas' adjusted form, kept as a running numerator/denominator.
+    """
+
+    def __init__(self, detector: LSTMDetector):
+        self.det = detector
+        self.l_s = detector.l_s
+        self.alpha = 2.0 / (detector.smoothing_span + 1.0)
+        self.buffer: deque[np.ndarray] = deque(maxlen=self.l_s)
+        self._num = 0.0
+        self._den = 0.0
+        self.t = 0
+
+    def step(self, x_t: np.ndarray) -> StepResult:
+        x_t = np.atleast_1d(np.asarray(x_t, dtype=np.float32))
+        value = float(x_t[0])
+        y_hat = error = float("nan")
+        e_s = 0.0
+        if len(self.buffer) == self.l_s:
+            window = torch.from_numpy(np.stack(self.buffer)[None])
+            with torch.no_grad():
+                y_hat = float(self.det.model_(window)[0, 0])
+            error = abs(value - y_hat)
+            self._num = error + (1 - self.alpha) * self._num
+            self._den = 1.0 + (1 - self.alpha) * self._den
+            e_s = self._num / self._den
+        self.buffer.append(x_t)
+        result = StepResult(self.t, value, y_hat, error, e_s)
+        self.t += 1
+        return result
