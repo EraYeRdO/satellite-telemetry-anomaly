@@ -70,3 +70,21 @@ def test_early_stopping_stops():
     X, y = _noisy_sine_windows()
     _, hist = train_forecaster(X, y, epochs=100, batch_size=32, patience=1, model_kwargs=SMALL)
     assert len(hist["val_loss"]) < 100
+
+
+class _LastValue(torch.nn.Module):
+    """Dummy model: predicts the last seen telemetry value for every horizon step."""
+
+    def forward(self, x):
+        return x[:, -1, :1].repeat(1, 10)
+
+
+def test_predict_series_alignment():
+    from sta.lstm import predict_series
+
+    x = np.arange(40, dtype=np.float32)[:, None]
+    y_hat = predict_series(_LastValue(), x, l_s=5)
+    assert y_hat.shape == (40,)
+    assert np.isnan(y_hat[:5]).all()
+    # prediction for step t comes from the window ending at t-1
+    assert np.allclose(y_hat[5:], x[4:-1, 0])

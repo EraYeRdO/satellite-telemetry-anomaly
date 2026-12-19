@@ -94,3 +94,28 @@ def train_forecaster(
     model.load_state_dict(best_state)
     model.eval()
     return model, hist
+
+
+def predict_series(
+    model: nn.Module, x: np.ndarray, l_s: int = 250, batch_size: int = 512
+) -> np.ndarray:
+    """One-step-ahead prediction of telemetry for every step of ``x``.
+
+    ``y_hat[t]`` is the first predicted value from the window ``x[t-l_s:t]``.
+    The first ``l_s`` steps have no full window and are NaN.
+    """
+    from numpy.lib.stride_tricks import sliding_window_view
+
+    x = np.asarray(x, dtype=np.float32)
+    if x.ndim == 1:
+        x = x[:, None]
+    y_hat = np.full(len(x), np.nan, dtype=np.float32)
+    if len(x) <= l_s:
+        return y_hat
+    windows = sliding_window_view(x[:-1], l_s, axis=0).transpose(0, 2, 1)
+    model.eval()
+    with torch.no_grad():
+        for i in range(0, len(windows), batch_size):
+            chunk = torch.from_numpy(np.ascontiguousarray(windows[i : i + batch_size]))
+            y_hat[l_s + i : l_s + i + len(chunk)] = model(chunk)[:, 0].numpy()
+    return y_hat
