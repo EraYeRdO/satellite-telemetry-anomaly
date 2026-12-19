@@ -47,3 +47,49 @@ def test_no_prediction_before_full_window():
     assert all(np.isnan(r.y_hat) and r.e_s == 0.0 for r in results[:20])
     assert not np.isnan(results[20].y_hat)
     assert scorer.t == 25
+
+
+def _noise_stream(n=1500, seed=0):
+    return np.abs(np.random.default_rng(seed).normal(0.1, 0.02, size=n))
+
+
+def test_online_threshold_flags_bump():
+    from sta.online import OnlineThreshold
+
+    e = _noise_stream()
+    e[1200:1250] = 1.0
+    th = OnlineThreshold(window=2100, refresh=100, min_history=500)
+    flags = np.array([th.update(v)[0] for v in e])
+    assert flags[1200:1250].mean() > 0.9
+    assert flags[:1200].mean() < 0.01
+
+
+def test_online_threshold_waits_for_history():
+    from sta.online import OnlineThreshold
+
+    e = _noise_stream(600)
+    e[100:120] = 5.0
+    th = OnlineThreshold(min_history=500)
+    out = [th.update(v) for v in e]
+    assert not any(f for f, _ in out[:500])
+    assert all(np.isinf(eps) for _, eps in out[:499])
+
+
+def test_online_threshold_refreshes_on_schedule():
+    from sta.online import OnlineThreshold
+
+    th = OnlineThreshold(refresh=100, min_history=200)
+    eps = [th.update(v)[1] for v in _noise_stream(700)]
+    changes = [i for i in range(1, len(eps)) if eps[i] != eps[i - 1]]
+    assert changes and all((i + 1) % 100 == 0 for i in changes)
+
+
+def test_online_threshold_long_stream_stays_aligned():
+    from sta.online import OnlineThreshold
+
+    e = _noise_stream(5000)
+    e[4500:4550] = 1.0
+    th = OnlineThreshold(window=1000, refresh=100, min_history=500)
+    flags = np.array([th.update(v)[0] for v in e])
+    assert flags[4500:4550].mean() > 0.9
+    assert len(th._errors) == len(th._flags) == 1000

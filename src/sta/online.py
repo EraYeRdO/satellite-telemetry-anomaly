@@ -11,6 +11,7 @@ import torch
 
 from sta.lstm import LSTMForecaster
 from sta.lstm_detector import LSTMDetector
+from sta.threshold import find_threshold
 
 
 def load_detector(
@@ -74,3 +75,32 @@ class OnlineScorer:
         result = StepResult(self.t, value, y_hat, error, e_s)
         self.t += 1
         return result
+
+
+class OnlineThreshold:
+    """Dynamic threshold for a stream of smoothed errors, using only the past.
+
+    Every ``refresh`` steps, re-run the NDT search on the last ``window``
+    errors, leaving out points that were already flagged (so one big alarm does
+    not hide the next one). No alarms until ``min_history`` errors are seen.
+    """
+
+    def __init__(self, window: int = 2100, refresh: int = 100, min_history: int = 500):
+        self.window, self.refresh, self.min_history = window, refresh, min_history
+        self._errors: deque[float] = deque(maxlen=window)
+        self._flags: deque[bool] = deque(maxlen=window)
+        self.eps = float("inf")
+        self.n = 0
+
+    def update(self, e_s: float) -> tuple[bool, float]:
+        """Add one smoothed error; return (above threshold?, current threshold)."""
+        self.n += 1
+        self._errors.append(float(e_s))
+        self._flags.append(False)  # kept aligned with _errors; set below
+        if self.n >= self.min_history and self.n % self.refresh == 0:
+            history = np.array(self._errors)
+            normal = history[~np.array(self._flags)]
+            self.eps = find_threshold(normal if normal.size else history)
+        flagged = bool(e_s >= self.eps)
+        self._flags[-1] = flagged
+        return flagged, self.eps
