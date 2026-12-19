@@ -6,6 +6,12 @@ Recorded telemetry from NASA's SMAP and MSL missions is replayed as a live strea
 
 ![Operator dashboard](docs/img/dashboard.png)
 
+<details><summary>Live replay (GIF)</summary>
+
+![Live replay](docs/img/demo.gif)
+
+</details>
+
 ## Results
 
 Event-wise scoring on all 81 SMAP/MSL channels (an anomaly counts once however long it is; no point-adjust). False alarms are per 10,000 time steps.
