@@ -27,6 +27,24 @@ The LSTM cuts false alarms by 10-70x, which is what makes alarms trustworthy for
 
 On channel P-1 our LSTM reproduces NASA's original Telemanom model closely (test RMSE 0.228 vs 0.217).
 
+### Validation on ESA data
+
+The same two detectors, unchanged, on [ESA Anomalies Dataset](https://zenodo.org/records/12528696) Mission 1, channels 41-46 (the ESA-ADB lightweight subset). They are trained on 2000-01 to 2000-10, tested on 2007-2013, and resampled to 5-minute steps. Scoring uses the 575 labelled Anomaly and Rare Event events.
+
+| Detector | Precision | Recall | F1 | False alarms | per channel-day |
+| --- | --- | --- | --- | --- | --- |
+| Isolation Forest | 0.72 | 0.06 | 0.11 | 54 | 0.004 |
+| **LSTM** | **0.95** | 0.03 | 0.06 | **2** | **0.000** |
+
+The false-alarm result carries over: across six channels and seven years the LSTM raises 2 false alarms. Recall does not carry over. Both detectors miss more than 94% of the ESA events, so per-channel forecasting as used here does not transfer to this mission as it stands. Likely reasons:
+
+- the coarse 5-minute grid hides short events;
+- most labels are Rare Events rather than Anomalies;
+- the training window is short;
+- ESA events span several channels, while each channel is modelled on its own.
+
+Full table: [`results/esa_mission1_lightweight.csv`](results/esa_mission1_lightweight.csv). To rerun it, unpack `ESA-Mission1.zip` into `data\esa\` and run `python scripts\run_esa.py` (about 2 hours on a laptop CPU, resumable).
+
 ## How it works
 
 1. **Data:** NASA SMAP/MSL ([Hundman et al., 2018](https://arxiv.org/abs/1802.04431)). The labels file lists channel P-2 twice; duplicates are merged, giving 81 channels and 104 labelled events.
@@ -78,4 +96,4 @@ streamlit run app\dashboard.py
 
 ## Status
 
-Work in progress. Next: validation on the [ESA Anomaly Detection Benchmark](https://arxiv.org/abs/2406.17826) and a write-up as an arXiv preprint.
+Work in progress. A first validation on the [ESA Anomaly Detection Benchmark](https://arxiv.org/abs/2406.17826) is done (above). Next: a write-up as an arXiv preprint.

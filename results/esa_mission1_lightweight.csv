@@ -1,0 +1,15 @@
+chan_id,spacecraft,n_true,n_pred,tp,fp,fn,precision,recall,f1,false_alarms_per_10k,mean_latency,test_steps,detector,false_alarms_per_day,rule,seconds
+channel_41,ESA-Mission1,97,27,6,8,91,0.7037,0.0619,0.1137,0.1086,2.8333,736416.0,Isolation Forest,0.0031,5min,8.5
+channel_41,ESA-Mission1,97,6,2,0,95,1.0,0.0206,0.0404,0.0,32.0,736416.0,LSTM,0.0,5min,1125.5
+channel_42,ESA-Mission1,95,40,6,12,89,0.7,0.0632,0.1159,0.163,2.6667,736416.0,Isolation Forest,0.0047,5min,9.5
+channel_42,ESA-Mission1,95,5,2,0,93,1.0,0.0211,0.0412,0.0,34.0,736416.0,LSTM,0.0,5min,1103.6
+channel_43,ESA-Mission1,97,23,6,5,91,0.7826,0.0619,0.1146,0.0679,2.5,736416.0,Isolation Forest,0.002,5min,8.2
+channel_43,ESA-Mission1,97,7,5,0,92,1.0,0.0515,0.098,0.0,45.0,736416.0,LSTM,0.0,5min,1115.6
+channel_44,ESA-Mission1,97,23,4,3,93,0.8696,0.0412,0.0787,0.0407,8.5,736416.0,Isolation Forest,0.0012,5min,8.1
+channel_44,ESA-Mission1,97,9,6,2,91,0.7778,0.0619,0.1146,0.0272,20.3333,736416.0,LSTM,0.0008,5min,761.7
+channel_45,ESA-Mission1,94,24,6,9,88,0.625,0.0638,0.1158,0.1222,3.3333,736416.0,Isolation Forest,0.0035,5min,13.2
+channel_45,ESA-Mission1,94,5,2,0,92,1.0,0.0213,0.0417,0.0,32.5,736416.0,LSTM,0.0,5min,1496.2
+channel_46,ESA-Mission1,95,55,7,17,88,0.6909,0.0737,0.1332,0.2308,9.0,736416.0,Isolation Forest,0.0066,5min,13.4
+channel_46,ESA-Mission1,95,5,2,0,93,1.0,0.0211,0.0412,0.0,34.5,736416.0,LSTM,0.0,5min,1378.6
+ALL,ESA-Mission1,575,192,35,54,540,0.7188,0.0609,0.1122,,4.8056,,Isolation Forest,0.0035,5min,
+ALL,ESA-Mission1,575,37,19,2,556,0.9459,0.033,0.0639,,33.0556,,LSTM,0.0001,5min,
