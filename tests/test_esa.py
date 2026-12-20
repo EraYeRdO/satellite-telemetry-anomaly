@@ -60,3 +60,9 @@ def test_events_gap_ignored_and_clipped_at_edge(mission):
 def test_events_other_channel_not_mixed_in(mission):
     s = load_esa_channel(mission, "channel_41", "2000-01-01", "2000-01-01 00:30", rule="5min")
     assert (2, 4) not in load_esa_events(mission, "channel_41", s.index)
+
+
+def test_end_defaults_to_last_sample(mission):
+    s = load_esa_channel(mission, "channel_41", "2000-01-01", rule="5min")
+    assert s.index[-1] == pd.Timestamp("2000-01-01 00:30")
+    assert s.iloc[-1] == 3.0

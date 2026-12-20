@@ -33,15 +33,16 @@ def _naive(t) -> pd.Timestamp:
     return ts.tz_convert(None) if ts.tzinfo else ts
 
 
-def load_esa_channel(mission_dir: Path, channel: str, start, end, rule: str = "5min") -> pd.Series:
-    """One channel between ``start`` and ``end``, resampled on a regular ``rule`` grid."""
+def load_esa_channel(mission_dir: Path, channel: str, start, end=None, rule: str = "5min") -> pd.Series:
+    """One channel between ``start`` and ``end`` (default: its last sample), on a regular ``rule`` grid."""
     raw = pd.read_pickle(Path(mission_dir) / "channels" / f"{channel}.zip")
     s = raw.iloc[:, 0].astype(float)
     s.index = pd.to_datetime(s.index)
     s = s[~s.index.duplicated(keep="last")].sort_index()
     if _channel_number(channel) in MONOTONIC_CHANNELS:
         s = pd.Series(np.diff(s.to_numpy(), prepend=s.iloc[0]), index=s.index)
-    start, end = pd.Timestamp(start), pd.Timestamp(end)
+    start = pd.Timestamp(start)
+    end = s.index[-1] if end is None else pd.Timestamp(end)
     grid = pd.date_range(start.floor(rule), end.floor(rule), freq=rule)
     out = s.reindex(s.index.union(grid)).ffill().reindex(grid)
     return out.bfill().rename(channel)
