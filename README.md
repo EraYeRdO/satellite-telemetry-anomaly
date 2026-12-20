@@ -23,7 +23,7 @@ Event-wise scoring on all 81 SMAP/MSL channels (an anomaly counts once however l
 | MSL | Isolation Forest | 0.35 | 0.58 | 0.44 | 206 | 27.9 |
 | MSL | **LSTM** | **0.44** | 0.33 | 0.38 | **18** | **2.44** |
 
-The LSTM cuts false alarms by 10-70x, which is what makes alarms trustworthy for an operator. The cost is lower recall, most visibly on MSL, and later detection on SMAP. Full tables: [`results/`](results/).
+The LSTM cuts false alarms by 11-71x, which is what makes alarms trustworthy for an operator. The cost is lower recall, most visibly on MSL, and later detection on SMAP. Full tables: [`results/`](results/).
 
 On channel P-1 our LSTM reproduces NASA's original Telemanom model closely (test RMSE 0.228 vs 0.217).
 
