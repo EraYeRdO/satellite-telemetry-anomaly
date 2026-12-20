@@ -41,7 +41,7 @@ def test_zero_order_hold_resampling(mission):
 def test_monotonic_counter_channels_are_differenced(mission):
     s = load_esa_channel(mission, "channel_5", "2000-01-01", "2000-01-01 00:30", rule="5min")
     # raw 10, 15 (duplicate kept last), 15, 20 -> differences 0, 5, 0, 5, then held on the grid
-    assert s.tolist() == [0.0, 0.0, 5.0, 5.0, 0.0, 0.0, 5.0]
+    assert s.tolist() == [0.0, 0.0, 5.0, 5.0, 0.0, 0.0, 0.0]  # the 00:31 sample is after the grid
 
 
 def test_events_short_label_becomes_one_step(mission):
