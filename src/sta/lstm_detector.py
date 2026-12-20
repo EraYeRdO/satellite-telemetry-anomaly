@@ -27,6 +27,7 @@ class LSTMDetector:
         smoothing_span: int = 105,
         prune_p: float = 0.13,
         max_rounds: int = 3,
+        max_train_windows: int | None = None,
         seed: int = 0,
         model_kwargs: dict | None = None,
     ):
@@ -34,12 +35,17 @@ class LSTMDetector:
         self.epochs, self.batch_size, self.patience = epochs, batch_size, patience
         self.smoothing_span, self.prune_p = smoothing_span, prune_p
         self.max_rounds = max_rounds
+        self.max_train_windows = max_train_windows
         self.seed, self.model_kwargs = seed, model_kwargs
 
     def fit(self, x_train: np.ndarray) -> "LSTMDetector":
         X, y = make_windows(x_train, l_s=self.l_s, n_pred=self.n_pred)
         if len(X) == 0:
             raise ValueError(f"train series too short for l_s={self.l_s}, n_pred={self.n_pred}")
+        if self.max_train_windows and len(X) > self.max_train_windows:
+            # evenly spaced windows across the whole train period; time order kept
+            keep = np.linspace(0, len(X) - 1, self.max_train_windows).round().astype(int)
+            X, y = X[keep], y[keep]
         self.model_, self.history_ = train_forecaster(
             X,
             y,

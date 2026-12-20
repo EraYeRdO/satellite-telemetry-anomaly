@@ -51,3 +51,11 @@ def test_latency():
     assert detection_latency(true=[(10, 20)], pred=[(13, 15)]) == [3]
     assert detection_latency(true=[(10, 20)], pred=[]) == [None]
     assert detection_latency(true=[(10, 20)], pred=[(5, 12)]) == [0]
+
+
+def test_false_alarms_per_day():
+    from sta.metrics import false_alarms_per_day
+
+    steps = 2 * 24 * 12  # two days of 5-minute steps
+    pred = [(10, 11), (100, 101), (300, 305)]
+    assert false_alarms_per_day(true=[], pred=pred, n_steps=steps, step_seconds=300) == pytest.approx(1.5)

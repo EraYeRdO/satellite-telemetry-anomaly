@@ -51,3 +51,22 @@ def test_deterministic():
 
 def test_clean_series_raises_no_alarm(fitted):
     assert fitted.predict(_sine(1500, 2)) == []
+
+
+def test_max_train_windows_caps_training(monkeypatch):
+    import sta.lstm_detector as mod
+
+    seen = {}
+    real = mod.train_forecaster
+
+    def spy(X, y, **kw):
+        seen["n"] = len(X)
+        seen["first"], seen["last"] = X[0, 0, 0], X[-1, 0, 0]
+        return real(X, y, **kw)
+
+    monkeypatch.setattr(mod, "train_forecaster", spy)
+    x = np.arange(3000, dtype=np.float32)[:, None] / 3000
+    LSTMDetector(seed=0, max_train_windows=500, **{**FAST, "epochs": 1}).fit(x)
+    assert seen["n"] == 500
+    assert seen["first"] == x[0, 0]  # evenly spaced from start to end, time order kept
+    assert seen["last"] > 0.9

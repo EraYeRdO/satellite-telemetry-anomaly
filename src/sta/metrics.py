@@ -54,3 +54,10 @@ def false_alarms_per_10k(true: list[Event], pred: list[Event], n_steps: int) -> 
     """False-positive alarms per 10,000 time steps."""
     fp = sum(not any(_overlaps(p, t) for t in true) for p in pred)
     return fp * 10_000 / n_steps
+
+
+def false_alarms_per_day(true: list[Event], pred: list[Event], n_steps: int, step_seconds: float) -> float:
+    """False-positive alarms per day of telemetry, for data with a known sampling interval."""
+    fp = sum(not any(_overlaps(p, t) for t in true) for p in pred)
+    days = n_steps * step_seconds / 86_400
+    return fp / days if days else 0.0
