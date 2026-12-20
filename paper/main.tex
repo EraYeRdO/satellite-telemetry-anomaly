@@ -1,0 +1,239 @@
+\documentclass[11pt]{article}
+\usepackage[a4paper,margin=2.5cm]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{lmodern}
+\usepackage{microtype}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
+\usepackage{graphicx}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning}
+\usepackage[numbers,sort]{natbib}
+\usepackage{url}
+\usepackage[hidelinks]{hyperref}
+
+\title{Operator-Focused Anomaly Detection in Satellite Telemetry:\\
+Fewer, Explainable Alarms from an LSTM Forecaster}
+\author{Osman Eray Erdo\u{g}an\\
+Department of Electrical-Electronics Engineering, Faculty of Technology\\
+Marmara University, Istanbul, T\"urkiye}
+\date{}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+Spacecraft operators need anomaly detectors that raise few false alarms and explain each alarm, yet most published detectors are tuned and scored for recall. We reimplement the LSTM forecaster with non-parametric dynamic thresholding of Hundman et al.\ and add an iterative threshold search and a severity score. We compare it with an Isolation Forest baseline on all 81 channels of NASA's SMAP and MSL telemetry under event-wise scoring without point adjustment. On SMAP the LSTM reduces false alarms from 1,357 to 19 (31.1 to 0.44 per 10,000 steps) and raises event-wise F1 from 0.24 to 0.59; on MSL false alarms fall from 206 to 18, at the cost of recall (0.58 to 0.33). Our reimplementation matches the original model's test error on a reference channel within 5\% (RMSE 0.228 vs.\ 0.217). On six channels of ESA Mission~1 from the ESA Anomaly Detection Benchmark, the low false-alarm rate carries over (2 false alarms in seven years), but both detectors miss more than 94\% of labelled events, showing that results on SMAP/MSL do not transfer to operational telemetry without adaptation. We package the detector as a streaming system that scores telemetry step by step using only past data, with an operator dashboard that ranks alarms by severity and shows expected versus observed signals. Code and results are public.
+\end{abstract}
+
+\section{Introduction}
+
+A modern satellite downlinks thousands of telemetry channels, and operations engineers must notice abnormal behaviour before it turns into a failure. Fixed out-of-limit checks miss anomalies that stay inside the normal range, such as a sensor stuck at a plausible value. Data-driven detectors can catch these, but every false alarm costs an engineer's attention, and a detector that cries wolf is soon ignored.
+
+Much of the literature optimises for recall and reports point-adjusted F1, which credits a whole anomaly segment once any point in it is flagged. This protocol is known to inflate scores, to the point that random scores can look competitive~\citep{kim2022}. The widely used SMAP and MSL datasets also carry labelling problems~\citep{wu2023}. Both issues hide the quantity an operator cares about most: how many alarms are wrong.
+
+This paper takes the operator's view. Our contributions are:
+\begin{enumerate}
+  \item An open reimplementation of the LSTM forecaster with non-parametric dynamic thresholding~\citep{hundman2018} that matches the original model's error on a reference channel within 5\%.
+  \item An iterative threshold search, so that one large anomaly does not hide a smaller one in the same channel, and a severity score that is comparable across channels.
+  \item An event-wise comparison with an Isolation Forest baseline on all 81 SMAP/MSL channels, reporting false alarms per 10,000 steps alongside precision, recall and F1, without point adjustment, and a first validation on ESA Mission~1.
+  \item A streaming system and operator dashboard that score telemetry step by step using only past data and produce the same scores as the offline model.
+\end{enumerate}
+
+\section{Related work}
+
+\paragraph{Forecasting-based detection.} \citet{hundman2018} trained one LSTM per channel to predict telemetry and flagged large smoothed prediction errors with a non-parametric dynamic threshold, releasing the SMAP and MSL datasets and the Telemanom code. Their approach is the starting point for this work.
+
+\paragraph{Evaluation critiques.} \citet{wu2023} showed that several popular benchmarks, SMAP and MSL among them, contain trivially solvable or mislabelled anomalies. \citet{kim2022} showed that point-adjusted F1 rewards detectors that flag almost anything inside a long anomaly, and proposed stricter protocols. We follow their advice by scoring events without point adjustment and by reporting the false-alarm rate directly.
+
+\paragraph{Operational benchmarks.} The ESA Anomaly Detection Benchmark (ESA-ADB)~\citep{kotowski2026} provides years of expert-annotated telemetry from real ESA missions, with metrics designed around alarm timing and channel identification. The OPS-SAT benchmark~\citep{ruszczak2025} offers small pre-segmented telemetry windows from an ESA cubesat. We run a first ESA-ADB validation (Section~\ref{sec:esa}) and leave OPS-SAT aside because its segments do not form a continuous stream.
+
+\paragraph{Isolation Forest.} \citet{liu2008} isolate anomalies with random partitioning trees. The method is fast, needs no GPU and is a common unsupervised baseline, which makes it a useful lower bound here.
+
+\section{Data}
+
+We use the SMAP and MSL telemetry released by \citet{hundman2018}. Each channel has a train and a test split; column~0 is the scaled telemetry value and the remaining columns are one-hot command flags (25 features for SMAP, 55 for MSL). Labels give anomaly index ranges in the test split only.
+
+The labels file lists channel P-2 twice, with overlapping ranges (5350--6575 and 5300--6420). We merge duplicate channels and take the union of their events, which leaves 81 channels and 104 labelled events (Table~\ref{tab:data}).
+
+\begin{table}[t]
+\centering
+\caption{SMAP and MSL after merging the duplicate P-2 entry.}
+\label{tab:data}
+\begin{tabular}{lrrrr}
+\toprule
+Spacecraft & Channels & Events & Median test length & Event length, min / median / max \\
+\midrule
+SMAP & 54 & 68 & 8,309 & 31 / 146 / 4,218 \\
+MSL  & 27 & 36 & 2,277 & 11 / 121 / 1,141 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Three properties of the data shape our choices:
+\begin{itemize}
+  \item Anomalies are sustained episodes rather than single spikes, so events, not points, are the natural unit of evaluation.
+  \item On average about 12\% of each test series is labelled anomalous, and some channels exceed 49\%, far more than in routine operations; any fixed contamination rate is a strong assumption.
+  \item Some anomalies are flat ``stuck'' values inside the normal range (P-1, S-1), while others leave the scaled range entirely (M-6), so a detector must model signal shape, not magnitude alone.
+\end{itemize}
+
+\section{Methods}
+
+Both detectors work on one channel at a time and are trained only on that channel's train split, which is assumed to be nominal.
+
+\subsection{Baseline: Isolation Forest on rolling features}
+
+For each step we compute three rolling features of the telemetry value over a trailing window of 30 steps: the mean, the standard deviation and the least-squares slope. Features are scaled with a robust scaler fitted on the train split. An Isolation Forest~\citep{liu2008} with default settings scores each step, and a step is flagged when its score exceeds the 0.99 quantile of the train scores. The baseline has no model of temporal dynamics beyond the window, which makes it a fair reference for what a forecaster adds.
+
+\subsection{LSTM forecaster}
+
+Following \citet{hundman2018}, we train a two-layer LSTM (80 units per layer, dropout 0.3) that reads the previous 250 steps of all channel features and predicts the next 10 values of the telemetry signal. Training uses mean squared error, Adam, batch size 70, at most 35 epochs, and early stopping with patience 10 on a validation set made of the last 20\% of the train windows in time order. SMAP and MSL use all training windows; for the much longer ESA channels we keep at most 20,000 evenly spaced windows per channel. All 81 SMAP/MSL models train in about two hours on a laptop CPU.
+
+At test time the prediction error at step $t$ is the absolute difference between the observed value and the first-step forecast. Errors are smoothed with an exponentially weighted moving average with span 105.
+
+\subsection{Non-parametric dynamic threshold}
+
+The threshold follows the non-parametric dynamic threshold (NDT) of \citet{hundman2018}. Candidate thresholds are $\epsilon = \mu + z\sigma$ of the smoothed errors for $z$ from 2.5 to 12 in steps of 0.5. For each candidate we remove the errors above $\epsilon$ and choose the $z$ that maximises
+\begin{equation}
+  \frac{\Delta\mu/\mu + \Delta\sigma/\sigma}{n_a + n_s^2},
+\end{equation}
+where $\Delta\mu$ and $\Delta\sigma$ are the drops in mean and standard deviation, $n_a$ is the number of flagged steps and $n_s$ is the number of contiguous flagged sequences. Flagged sequences are then pruned: sorted by their peak error, a sequence is kept only if its peak is at least 13\% higher than the next one ($p = 0.13$).
+
+\paragraph{Iterative thresholding.} We found that a single global threshold can be dominated by one very large spike, which raises $\epsilon$ so far that a later stuck-value anomaly of modest amplitude goes unnoticed. We therefore apply NDT for up to three rounds. After each round, the flagged events, plus the smoothing tail that follows each of them, are set aside before the next threshold is computed on the remaining errors. This is a departure from the original method and the only change we make to it.
+
+\subsection{Severity}
+
+For each detected event we report a severity, defined as the peak smoothed error inside the event divided by the threshold that flagged it. A severity of 1 means the error just crossed the threshold. The dashboard groups events into three bands: Watch (below 1.5), Warning (1.5 to 3) and Critical (above 3). Severity is meant for ranking alarms across channels, not as a calibrated probability.
+
+\section{Evaluation protocol}
+
+We score detections as events, without point adjustment, since point adjustment can make even random scores look strong~\citep{kim2022}. Predicted alarms are contiguous runs of flagged steps.
+\begin{itemize}
+  \item A labelled event counts as \emph{detected} if at least one predicted event overlaps it.
+  \item A predicted event is a \emph{false positive} if it overlaps no labelled event.
+  \item Precision is the share of predicted events that overlap a labelled event; recall is the share of labelled events detected; F1 is their harmonic mean.
+  \item Counts are pooled over all channels of a spacecraft before precision and recall are computed, so channels with many alarms weigh more.
+\end{itemize}
+
+Two operator-facing measures complete the picture. The \emph{false-alarm rate} is the number of false-positive events per 10,000 test steps (per channel-day for ESA, where the sampling interval is known). The \emph{detection latency} of a detected event is the number of steps from its labelled start to the first overlapping alarm; we report the mean over detected events.
+
+All thresholds are set without test labels: the Isolation Forest threshold comes from the train scores and the LSTM threshold from NDT on the test errors themselves, as in \citet{hundman2018}. No hyperparameter was tuned on the test labels; we use the published Telemanom settings throughout. Every result comes from a single training run with seed~0.
+
+\section{Results}
+
+\subsection{Forecaster reproduction}
+
+As a sanity check on our reimplementation, the test RMSE of the forecaster on channel P-1 is 0.228, against 0.217 for the original Telemanom model released with \citet{hundman2018}, a gap of about 5\%.
+
+\subsection{Detection on SMAP and MSL}
+
+\begin{table}[t]
+\centering
+\caption{Event-wise results on SMAP and MSL, without point adjustment. FA: false alarms.}
+\label{tab:nasa}
+\small
+\begin{tabular}{llrrrrrr}
+\toprule
+ & Detector & Precision & Recall & F1 & FA & FA / 10k steps & Latency (steps) \\
+\midrule
+MSL  & Isolation Forest & 0.35 & 0.58 & 0.44 & 206   & 27.9 & 59 \\
+MSL  & LSTM + NDT       & 0.44 & 0.33 & 0.38 & 18    & 2.4  & 52 \\
+SMAP & Isolation Forest & 0.15 & 0.60 & 0.24 & 1,357 & 31.1 & 63 \\
+SMAP & LSTM + NDT       & 0.76 & 0.49 & 0.59 & 19    & 0.4  & 315 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Table~\ref{tab:nasa} gives the results. Three findings stand out.
+
+\paragraph{False alarms fall by one to two orders of magnitude.} The forecaster raises 18 false alarms on MSL instead of 206 (11 times fewer) and 19 on SMAP instead of 1,357 (71 times fewer). On SMAP that is about one false alarm per 23,000 steps. For an operator this is the difference between a usable alarm list and noise.
+
+\paragraph{Recall drops, most on MSL.} The LSTM detects 12 of 36 MSL events and 33 of 68 SMAP events, against 21 and 41 for the baseline. F1 alone would rank the baseline higher on MSL (0.44 vs.\ 0.38), even though it raises eleven times as many false alarms; this is why we report the false-alarm rate next to F1.
+
+\paragraph{The forecaster is slower on SMAP.} Mean latency on SMAP is 315 steps, against 63 for the baseline. Smoothing with span 105 delays threshold crossings, and the dynamic threshold tends to flag the clearest part of a long event rather than its onset. On MSL the two detectors are similar (52 vs.\ 59 steps).
+
+The Isolation Forest scores zero F1 on 31 of the 81 channels, and most of its false alarms come from a handful of noisy channels (A-5, T-1, T-2, P-10, E-11), which a single global contamination quantile cannot accommodate.
+
+\subsection{ESA-ADB validation}
+\label{sec:esa}
+
+We ran both detectors, with the SMAP/MSL settings and no tuning, on the six lightweight channels 41--46 of ESA Mission~1~\citep{kotowski2026}. The data are resampled to 5-minute steps by zero-order hold, scaled to $[-1, 1]$ on the training period (January to October 2000), and tested on 2007--2013. Labels of class Anomaly and Rare Event give 575 channel-level events in the test period, about 70\% of them Rare Events. Table~\ref{tab:esa} gives the pooled results.
+
+\begin{table}[t]
+\centering
+\caption{Results on ESA Mission~1, channels 41--46, test period 2007--2013, 5-minute steps.}
+\label{tab:esa}
+\small
+\begin{tabular}{lrrrrrrr}
+\toprule
+Detector & Detected & FA & Precision & Recall & F1 & FA / channel-day & Latency \\
+\midrule
+Isolation Forest & 35 / 575 & 54 & 0.72 & 0.06 & 0.11 & 0.004   & 24 min \\
+LSTM + NDT       & 19 / 575 & 2  & 0.95 & 0.03 & 0.06 & $<$0.001 & 2.8 h \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Per-channel F1 (Isolation Forest / LSTM) is 0.11/0.04, 0.12/0.04, 0.11/0.10, 0.08/0.11, 0.12/0.04 and 0.13/0.04 for channels 41 to 46.
+
+The pattern from SMAP/MSL carries over: the forecaster raises only 2 false alarms in six channels over seven years, and the baseline is faster. But neither method transfers in recall: both miss more than 94\% of the labelled events. We see four likely causes. Five-minute steps can hide short events. Most labels are Rare Events, which may not change a single channel's dynamics. Ten months of training data is short for a mission that runs for years. And many ESA events span several channels, which univariate models cannot see. We report this as a negative result: the SMAP/MSL numbers in Table~\ref{tab:nasa} should not be read as evidence that the method works on operational ESA telemetry without adaptation.
+
+\section{Streaming system}
+
+To show how the detector would behave in a control room, we replay the test splits as if they were arriving live and feed them to an operator dashboard. The pipeline has five stages (Figure~\ref{fig:pipeline}).
+
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}[
+  box/.style={draw, rounded corners=3pt, align=center, minimum width=3.9cm, minimum height=1.3cm, font=\small},
+  arr/.style={-{Stealth[length=2.2mm]}, thick},
+  lab/.style={font=\footnotesize, midway}]
+  \node[box] (rep) {\textbf{Replayer}\\replays test telemetry\\step by step};
+  \node[box, right=1.5cm of rep] (sco) {\textbf{Online scorer}\\LSTM forecast, error,\\EWMA smoothing};
+  \node[box, right=1.5cm of sco] (thr) {\textbf{Online threshold}\\NDT on last 2,100 errors,\\refreshed every 100 steps};
+  \node[box, below=1.0cm of thr] (log) {\textbf{Alarm log}\\opens and closes events,\\severity = peak / threshold};
+  \node[box, below=1.0cm of sco, line width=1.2pt] (das) {\textbf{Operator dashboard}\\signals, alarm list,\\severity band per channel};
+  \draw[arr] (rep) -- node[lab, above] {value} (sco);
+  \draw[arr] (sco) -- node[lab, above] {error} (thr);
+  \draw[arr] (thr) -- node[lab, right] {flag} (log);
+  \draw[arr] (log) -- node[lab, above] {events} (das);
+\end{tikzpicture}
+\caption{Streaming pipeline. Each telemetry step flows through scoring and thresholding to the operator, using only past data.}
+\label{fig:pipeline}
+\end{figure}
+
+The \emph{online scorer} keeps a rolling buffer of the last 250 inputs, runs the trained forecaster once per step and updates the smoothed error incrementally. A unit test checks that its scores match the offline batch scores exactly.
+
+The \emph{online threshold} cannot see the future, so it runs NDT over a sliding window of the most recent 2,100 smoothed errors and recomputes the threshold every 100 steps. It raises no alarm until 500 errors have been seen. Because it only uses past errors, its alarms can differ from the offline results in Table~\ref{tab:nasa}; we have not yet measured that gap.
+
+The \emph{alarm log} turns flagged steps into events, each with a start, an end, a channel and a severity. The \emph{dashboard} (Figure~\ref{fig:dashboard}), built with Streamlit and Plotly, plays several channels side by side, draws the threshold and alarms on each signal and lists open and closed alarms ranked by severity, in three bands (Watch, Warning, Critical). It runs on a laptop CPU at interactive speed.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.62\linewidth]{dashboard.png}
+\caption{Operator dashboard replaying six SMAP/MSL channels. Shaded bands mark alarms; the table ranks them by severity, and the panel on the right compares observed and expected values for the selected alarm.}
+\label{fig:dashboard}
+\end{figure}
+
+\section{Limitations and future work}
+
+\begin{itemize}
+  \item \textbf{Low recall on ESA-ADB.} Neither detector transfers to ESA Mission~1 without adaptation (Section~\ref{sec:esa}). Next steps are 1-minute resampling, results on Anomaly labels alone, a longer training period and multivariate models; the official ESA-ADB metrics should also be computed for comparison with published baselines.
+  \item \textbf{One seed.} Each number comes from a single training run. LSTM training is stochastic, so the results need repeated runs (at least three seeds) with the spread reported.
+  \item \textbf{Univariate detection.} Each channel is modelled on its own. Anomalies that show up only as a broken relation between channels are out of reach; ESA-ADB contains such cases.
+  \item \textbf{Online versus offline thresholds.} The dashboard's sliding-window threshold sees only past errors and may differ from the offline threshold. We have not yet quantified the difference.
+  \item \textbf{Severity scale.} Severity is a ratio to the threshold, so it explodes when a channel's errors before an alarm are close to zero (one MSL channel reaches about 110 times its threshold of 0.007). A threshold floor or a capped, log-scaled severity would make rankings across channels more stable.
+  \item \textbf{Recall and latency.} The forecaster misses about half the events and reacts late on SMAP. Combining it with a fast, high-recall detector such as the baseline, with the forecaster confirming alarms, is a natural next step.
+\end{itemize}
+
+\section{Conclusion}
+
+We rebuilt a Telemanom-style forecaster from scratch, compared it with an Isolation Forest baseline under event-wise metrics without point adjustment, and wrapped it in a streaming system that an operator can watch. On NASA SMAP and MSL, the forecaster cuts false alarms by a factor of 11 to 71 at the cost of recall and, on SMAP, detection latency. Reporting false alarms per unit time next to F1 changes which detector looks better, which is why we argue for operator-facing metrics. On ESA Mission~1 the forecaster keeps its low false-alarm rate but detects only 3\% of labelled events, a reminder that SMAP/MSL results say little about operational telemetry on their own.
+
+\paragraph{Code and data availability.} The code, results and dashboard are open source at \url{https://github.com/EraYeRdO/satellite-telemetry-anomaly}. SMAP/MSL data are from \citet{hundman2018}; ESA Mission~1 data are from \citet{kotowski2026}.
+
+\bibliographystyle{plainnat}
+\bibliography{refs}
+
+\end{document}
